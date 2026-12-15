@@ -10,11 +10,14 @@ This fork is extended for very large sites:
 * streaming TAR writer, recommended for 50k+ files (no re-reading the archive between batches)
 * exclude patterns (fnmatch syntax, matched against the relative path and the file name)
 * exclude presets for WordPress (see below)
+* download an archive from a URL server-to-server (HTTP Range, resumable) – migration between hostings
+* chunked TAR extraction (own reader: ustar, GNU long names, PAX), no time limit issues on large archives
 * zip-slip protection, optional password, error log capped at the last 100 entries
 
 
 ## Requirements
-PHP 7.0 or newer. ZipArchive for .zip, Phar for .tar, zlib for .gz, RarArchive for .rar.
+PHP 7.0 or newer. ZipArchive for .zip, Phar for creating .tar, zlib for .gz, RarArchive for .rar,
+cURL or `allow_url_fopen` for downloading from a URL.
 
 
 ## Usage
@@ -26,7 +29,24 @@ PHP 7.0 or newer. ZipArchive for .zip, Phar for .tar, zlib for .gz, RarArchive f
 ### Extract an archive
 * Choose an archive from the current directory.
 * (Optional) set a target subdirectory, defaults to the current directory.
+* (Optional) "Odstrániť prvý adresár" strips the top-level folder (`web/wp-config.php` → `wp-config.php`).
 * Click "Rozbaliť". Batches continue automatically until done.
+
+.zip and .tar are extracted in batches. A .tar.gz is first decompressed to .tar in a single request, then extracted in batches.
+Symlinks and paths leading outside the target directory are skipped and reported.
+
+### Migrate a site between hostings
+1. On the old hosting: upload unzipper.php, set the password, create a TAR of the site root
+   (exclude presets as needed). The default archive name contains a random suffix so it can't be guessed.
+2. On the new hosting: upload unzipper.php, set the password, paste the archive URL into
+   "Stiahnuť archív z URL" and click "Stiahnuť". The file is downloaded in 32 MB ranges straight from the old server;
+   after a network error it resumes from where it stopped. Optional basic auth credentials are kept in the session only.
+3. Extract it with "Odstrániť prvý adresár" checked.
+4. **Delete the archive and unzipper.php on both hostings.** The archive contains `wp-config.php` with database credentials.
+
+Only .zip, .tar and .gz files can be downloaded (so the tool can't be used to drop a .php file into the web root).
+Files only – migrate the database and update `wp-config.php` / URLs separately.
+Empty directories are not included in archives created by the zipper.
 
 ### Create an archive
 * Choose TAR (recommended, compress locally with `gzip`) or ZIP.
@@ -51,7 +71,7 @@ The backups preset also skips .zip/.sql inside themes and plugins (e.g. bundled 
 
 
 ## Version
-0.5.1. Use at your own risk.
+0.6.0. Use at your own risk.
 
 
 ## License
