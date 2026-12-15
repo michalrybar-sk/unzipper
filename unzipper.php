@@ -13,10 +13,10 @@
  *   - cap chýb na posledných 100 (state file nenarastá)
  *
  * @license GNU GPL v3
- * @version 0.5.0
+ * @version 0.5.1
  */
 
-define('VERSION', '0.5.0');
+define('VERSION', '0.5.1');
 
 // === Konfigurácia ===========================================================
 // Heslo (odporúčané!). Ak je prázdne, ochrana je vypnutá.
@@ -580,8 +580,16 @@ class MrTarStream {
     }
 
     public function addFile($realPath, $tarPath) {
-        $size = @filesize($realPath);
-        if ($size === false) return false;
+        // Zdroj otvárame ako prvý, ešte pred zápisom hlavičky: ak sa nedá otvoriť,
+        // v archíve nesmie ostať hlavička bez dát (poškodený TAR).
+        $src = @fopen($realPath, 'rb');
+        if (!$src) return false;
+        $stat = @fstat($src);
+        if (!$stat || !isset($stat['size'])) {
+            fclose($src);
+            return false;
+        }
+        $size = (int)$stat['size'];
         $mtime = @filemtime($realPath);
         if ($mtime === false) $mtime = time();
         $mode = @fileperms($realPath);
@@ -596,12 +604,32 @@ class MrTarStream {
         }
 
         $header = $this->makeHeader($tarPath, $size, $mtime, $mode, '0');
-        if (fwrite($this->fp, $header) === false) return false;
+        if (fwrite($this->fp, $header) === false) {
+            fclose($src);
+            return false;
+        }
 
-        $src = @fopen($realPath, 'rb');
-        if (!$src) return false;
-        $written = stream_copy_to_stream($src, $this->fp);
+        // Kopírujeme najviac $size bajtov vlastnou slučkou (pri $size === 0 sa nekopíruje nič)
+        $written = 0;
+        while ($written < $size) {
+            $buf = @fread($src, min(65536, $size - $written));
+            if ($buf === false || $buf === '') break;
+            $n = fwrite($this->fp, $buf);
+            if ($n !== strlen($buf)) {
+                fclose($src);
+                return false;
+            }
+            $written += $n;
+        }
         fclose($src);
+
+        // Súbor sa zmenil/skrátil: doplníme nulami do $size, aby zarovnanie ostalo platné
+        $missing = $size - $written;
+        while ($missing > 0) {
+            $chunk = $missing > 8192 ? 8192 : $missing;
+            if (fwrite($this->fp, str_repeat("\0", $chunk)) !== $chunk) return false;
+            $missing -= $chunk;
+        }
 
         // Padding na 512
         if ($size % 512 !== 0) {
@@ -961,10 +989,20 @@ class Zipper {
         $state['index'] = $current;
 
         if ($current >= (int)$state['total']) {
+            // Zoznam chýb sa po dokončení zmaže, preto ho pripojíme do hlášky
+            // (výpis statusu v šablóne už prechádza cez htmlspecialchars)
+            $errNote = '';
+            if (!empty($state['errors']) && is_array($state['errors'])) {
+                $errCount = count($state['errors']);
+                $errNote = ' Vynechané alebo neúplné súbory: '
+                    . ($errCount >= MAX_ERRORS_KEPT ? 'najmenej ' : '') . $errCount . '.'
+                    . ' ' . implode(', ', array_slice($state['errors'], 0, 20));
+            }
             $GLOBALS['status'] = array(
                 'success' => 'Archív hotový: ' . basename($state['out'])
                     . ' (' . mr_unzipper_format_bytes(@filesize($state['out'])) . ').'
                     . ($state['format'] === 'tar' ? ' [TAR – môžeš lokálne gzipnúť]' : '')
+                    . $errNote
             );
             mr_unzipper_clear_state();
         } else {

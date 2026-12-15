@@ -51,7 +51,7 @@ The backups preset also skips .zip/.sql inside themes and plugins (e.g. bundled 
 
 
 ## Version
-0.5.0. Use at your own risk.
+0.5.1. Use at your own risk.
 
 
 ## License
